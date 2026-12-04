@@ -1,10 +1,10 @@
 # CellGemma: GitHub-only model download
 
-Google DeepMind의 CellGemma 추론 노트북과 모델 파일을 로컬에서 사용하는 저장소입니다. 원본 모델은 [google/cellgemma-e4b](https://huggingface.co/google/cellgemma-e4b)이며, 모델 파일을 이 저장소의 GitHub Release에 복제하는 작업을 구성했습니다.
+Google DeepMind의 CellGemma 추론 노트북과 모델 파일을 로컬에서 사용하는 저장소입니다. 원본 모델은 [google/cellgemma-e4b](https://huggingface.co/google/cellgemma-e4b)이며, 모델 파일 전체를 [GitHub Release](https://github.com/dongbin1991/Cellgemma/releases/tag/model-6212145e0131)에 게시했습니다 (49개 파일, 약 15.61GB).
 
 ## 다운로드 및 실행
 
-모델 파일의 GitHub Release 게시가 완료되면 다음을 실행하세요.
+GitHub에 접근 가능한 컴퓨터에서 다음을 실행하세요. Python 3.8 이상이 필요합니다.
 
 ```bash
 git clone https://github.com/dongbin1991/Cellgemma.git
@@ -27,4 +27,4 @@ jupyter notebook notebooks/cellgemma-offline.ipynb
 - `.github/workflows/mirror-model.yml`: Release 게시 작업 (수동 재실행 가능)
 - `LICENSE`: Apache 2.0
 
-Release는 가중치와 decoder를 1.5GB 이하 조각으로 분리해 저장합니다. `git clone`만 실행하면 가중치는 내려오지 않으므로 `download_model.py` 실행이 필요합니다. **Release에 manifest.json이 게시되기 전까지 모델 파일은 아직 준비되지 않은 상태입니다.**
+Release는 가중치와 decoder를 1.5GB 이하 조각으로 분리해 저장합니다. `git clone`만 실행하면 가중치는 내려오지 않으므로 `download_model.py` 실행이 필요합니다. 현재 Release에는 SHA-256 manifest가 게시되어 있으며, 다운로드 스크립트가 각 조각과 복원된 파일을 검증합니다.
