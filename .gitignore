@@ -1,0 +1,4 @@
+models/
+*.partial
+__pycache__/
+.ipynb_checkpoints/
