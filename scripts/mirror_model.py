@@ -13,12 +13,39 @@ import requests
 
 
 MODEL_ID = "google/cellgemma-e4b"
-PART_SIZE = 1_500_000_000  # safely below GitHub's 2 GiB per-asset limit
+PART_SIZE = 500_000_000  # smaller than both the upstream connection window and Release asset limit
 BUFFER_SIZE = 8 * 1024 * 1024
 
 
 def gh(*args):
     subprocess.run(["gh", *args], check=True)
+
+
+def fetch_range(session, url, start, end, destination):
+    """Retry a bounded HTTP range; never advance on a partial response."""
+    for attempt in range(5):
+        try:
+            with session.get(url, stream=True, timeout=(30, 180), headers={
+                "User-Agent": "Cellgemma-GitHub-Mirror/1.0",
+                "Range": f"bytes={start}-{end}",
+            }) as response:
+                response.raise_for_status()
+                expected_header = f"bytes {start}-{end}/"
+                if response.status_code != 206 or not response.headers.get("Content-Range", "").startswith(expected_header):
+                    raise RuntimeError(f"Upstream did not honor HTTP Range {start}-{end}: {response.status_code}")
+                size = 0
+                with destination.open("wb") as output:
+                    for block in response.iter_content(chunk_size=BUFFER_SIZE):
+                        output.write(block)
+                        size += len(block)
+                if size != end - start + 1:
+                    raise IOError(f"Short HTTP range: got {size}, expected {end - start + 1}")
+                return
+        except (requests.RequestException, IOError) as error:
+            destination.unlink(missing_ok=True)
+            if attempt == 4:
+                raise
+            print(f"Retrying {start}-{end} after {type(error).__name__} ({attempt + 1}/5)", flush=True)
 
 
 def mirror():
@@ -34,55 +61,29 @@ def mirror():
         gh("release", "create", tag, "--draft", "--title", f"CellGemma {revision[:12]}",
            "--notes", f"Official {MODEL_ID} snapshot {revision}. Download using scripts/download_model.py.")
     manifest = {"format": 1, "source": MODEL_ID, "revision": revision, "files": []}
-    with tempfile.TemporaryDirectory() as directory:
+    with tempfile.TemporaryDirectory() as directory, requests.Session() as session:
         tempdir = Path(directory)
         for index, (path, expected_size, expected_hash) in enumerate(files):
+            if expected_size is None:
+                raise RuntimeError(f"No authoritative upstream size for {path}")
             url = hf_hub_url(MODEL_ID, filename=path, revision=revision)
             digest = hashlib.sha256()
             parts = []
             print(f"Transferring {path}", flush=True)
-            with requests.get(url, stream=True, timeout=(30, 180), headers={"User-Agent": "Cellgemma-GitHub-Mirror/1.0"}) as response:
-                response.raise_for_status()
-                # Each file is read and uploaded one part at a time, without storing the full model.
-                data = response.iter_content(chunk_size=BUFFER_SIZE)
-                part_number = 0
-                pending_size = 0
-                part_path = None
-                part_hash = None
-                output = None
-                try:
-                    for block in data:
-                        if not block:
-                            continue
-                        offset = 0
-                        while offset < len(block):
-                            if output is None:
-                                name = f"f{index:04d}-p{part_number:03d}.part"
-                                part_path = tempdir / name
-                                output = part_path.open("wb")
-                                part_hash = hashlib.sha256()
-                                pending_size = 0
-                            piece = block[offset:offset + min(PART_SIZE - pending_size, len(block) - offset)]
-                            output.write(piece)
-                            digest.update(piece)
-                            part_hash.update(piece)
-                            pending_size += len(piece)
-                            offset += len(piece)
-                            if pending_size == PART_SIZE:
-                                output.close()
-                                gh("release", "upload", tag, str(part_path), "--clobber")
-                                part_path.unlink()
-                                parts.append({"asset": name, "size": pending_size, "sha256": part_hash.hexdigest()})
-                                output = None
-                                part_number += 1
-                    if output is not None:
-                        output.close()
-                        gh("release", "upload", tag, str(part_path), "--clobber")
-                        part_path.unlink()
-                        parts.append({"asset": name, "size": pending_size, "sha256": part_hash.hexdigest()})
-                finally:
-                    if output is not None and not output.closed:
-                        output.close()
+            for part_number, start in enumerate(range(0, expected_size, PART_SIZE)):
+                end = min(start + PART_SIZE, expected_size) - 1
+                name = f"f{index:04d}-p{part_number:03d}.part"
+                part_path = tempdir / name
+                fetch_range(session, url, start, end, part_path)
+                part_hash = hashlib.sha256()
+                with part_path.open("rb") as input_file:
+                    while block := input_file.read(BUFFER_SIZE):
+                        part_hash.update(block)
+                        digest.update(block)
+                print(f"Uploading {name} ({end - start + 1} bytes)", flush=True)
+                gh("release", "upload", tag, str(part_path), "--clobber")
+                part_path.unlink()
+                parts.append({"asset": name, "size": end - start + 1, "sha256": part_hash.hexdigest()})
             actual_size = sum(p["size"] for p in parts)
             if expected_size is not None and actual_size != expected_size:
                 raise RuntimeError(f"Source size mismatch for {path}: {actual_size} != {expected_size}")
