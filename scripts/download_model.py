@@ -38,9 +38,11 @@ def download(output_dir, assets, manifest):
         target = output_dir / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         if target.is_file() and target.stat().st_size == entry["size"]:
+            existing_hash = hashlib.sha256()
             with target.open("rb") as existing:
-                digest = hashlib.file_digest(existing, "sha256").hexdigest()
-            if digest == entry["sha256"]:
+                while block := existing.read(BUFFER_SIZE):
+                    existing_hash.update(block)
+            if existing_hash.hexdigest() == entry["sha256"]:
                 print(f"Already verified: {relative}", flush=True)
                 continue
         temporary = target.with_name(target.name + ".partial")
