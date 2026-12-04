@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - .github/workflows/mirror-model.yml
+      - scripts/mirror_model.py
 
 permissions:
   contents: write
